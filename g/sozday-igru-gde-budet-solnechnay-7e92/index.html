@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;width:100%;height:100%;background:#000;touch-action:none;
+    font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#e8f1ff;-webkit-user-select:none;user-select:none}
+  #game{position:fixed;inset:0}
+  canvas{display:block}
+  .overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:radial-gradient(ellipse at center,rgba(10,18,45,.82),rgba(0,0,5,.95));text-align:center;padding:20px;box-sizing:border-box;z-index:30}
+  .overlay h1{font-size:min(7vw,34px);margin:0 0 12px;color:#8fd0ff;text-shadow:0 0 18px #2e7bff}
+  .overlay p{max-width:560px;line-height:1.5;font-size:min(4.2vw,16px);margin:8px 0}
+  .btn{margin-top:22px;padding:14px 44px;font-size:18px;font-weight:700;color:#041020;background:linear-gradient(180deg,#7fd4ff,#2e8fe0);
+    border:none;border-radius:14px;box-shadow:0 0 24px rgba(64,160,255,.55);cursor:pointer}
+  .btn:active{transform:scale(.96)}
+  #hud{position:fixed;top:0;left:0;right:0;padding:10px 14px;display:none;justify-content:space-between;align-items:flex-start;z-index:10;pointer-events:none}
+  .hudbox{background:rgba(6,14,34,.55);border:1px solid rgba(120,180,255,.35);border-radius:10px;padding:6px 12px;font-size:14px;backdrop-filter:blur(4px)}
+  #hullwrap{width:130px;height:8px;background:#132038;border-radius:5px;margin-top:5px;overflow:hidden}
+  #hullbar{height:100%;width:100%;background:linear-gradient(90deg,#38e07a,#a8e34a);transition:width .2s}
+  #scanbox{position:fixed;bottom:120px;left:50%;transform:translateX(-50%);display:none;z-index:10;text-align:center;pointer-events:none}
+  #scanbarwrap{width:220px;height:10px;background:#132038;border:1px solid rgba(120,180,255,.4);border-radius:6px;overflow:hidden;margin-top:6px}
+  #scanbar{height:100%;width:0;background:linear-gradient(90deg,#59d8ff,#8f7bff)}
+  #compass{position:fixed;bottom:118px;right:24px;width:54px;height:54px;z-index:10;display:none;pointer-events:none}
+  #arrow{width:0;height:0;margin:8px auto;border-left:14px solid transparent;border-right:14px solid transparent;border-bottom:34px solid #7fd4ff;
+    transform-origin:14px 27px;filter:drop-shadow(0 0 6px #2e8fe0)}
+  #toast{position:fixed;bottom:70px;left:50%;transform:translateX(-50%);z-index:20;background:rgba(8,18,42,.8);border:1px solid rgba(120,180,255,.45);
+    border-radius:10px;padding:8px 18px;font-size:15px;opacity:0;transition:opacity .4s;pointer-events:none;white-space:nowrap}
+  #joy{position:fixed;left:18px;bottom:18px;width:130px;height:130px;border-radius:50%;background:rgba(80,140,255,.10);
+    border:2px solid rgba(120,180,255,.35);z-index:15;display:none;touch-action:none}
+  #stick{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;
+    background:radial-gradient(circle at 35% 35%,#9fd8ff,#2e7bd0);box-shadow:0 0 14px rgba(80,170,255,.6)}
+  #warn{position:fixed;inset:0;pointer-events:none;z-index:9;opacity:0;transition:opacity .3s;
+    background:radial-gradient(ellipse at center,transparent 55%,rgba(255,40,20,.55) 100%)}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="warn"></div>
+
+<div id="hud">
+  <div class="hudbox">Очки: <b id="score">0</b><br>Планеты: <b id="pcount">0</b>/8
+    <div id="hullwrap"><div id="hullbar"></div></div>
+  </div>
+  <div class="hudbox" id="speedbox">Скорость: <b id="speed">0</b></div>
+</div>
+
+<div id="scanbox">
+  <div class="hudbox">Сканирование: <b id="scantarget"></b><div id="scanbarwrap"><div id="scanbar"></div></div></div>
+</div>
+
+<div id="compass"><div id="arrow"></div></div>
+<div id="toast"></div>
+<div id="joy"><div id="stick"></div></div>
+
+<div class="overlay" id="start">
+  <h1>🚀 КУПОЛ: ПАМЯТЬ СОЛНЕЧНОЙ СИСТЕМЫ</h1>
+  <p><b>Год 2187.</b> Солнце начало вспышки — через сутки его плазма поглотит все орбитальные базы.
+  Ты, пилот <b>Ася</b>, впустила в свой корабль со стеклянным куполом последний разум Земли — ИИ «Вега».</p>
+  <p><b>Вега:</b> «У нас есть шанс. Облети все 8 планет и собери их ядра данных — это карта спасения.
+  Но берегись: ядро планет защищено штормами. Держись подальше от Солнца и астероидного пояса — корпус хрупкий.»</p>
+  <p>Управление: джойстик слева (или клавиши <b>WASD / стрелки</b>). Подлети к планете — сканирование начнётся само.</p>
+  <button class="btn" id="startbtn">СТАРТ МИССИИ</button>
+</div>
+
+<div class="overlay hidden" id="end">
+  <h1 id="endtitle"></h1>
+  <p id="endtext"></p>
+  <p>Итоговые очки: <b id="endscore"></b></p>
+  <button class="btn" id="restartbtn">ЗАНОВО</button>
+</div>
+
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+try{ window.Telegram && window.Telegram.WebApp && (Telegram.WebApp.ready(), Telegram.WebApp.expand()); }catch(e){}
+
+// ---------- DOM ----------
+const $ = id => document.getElementById(id);
+const el = {hud:$('hud'),score:$('score'),pcount:$('pcount'),hull:$('hullbar'),speed:$('speed'),
+  scan:$('scanbox'),scanbar:$('scanbar'),scantarget:$('scantarget'),compass:$('compass'),arrow:$('arrow'),
+  toast:$('toast'),joy:$('joy'),stick:$('stick'),warn:$('warn'),start:$('start'),end:$('end'),
+  endtitle:$('endtitle'),endtext:$('endtext'),endscore:$('endscore')};
+
+// ---------- звук (WebAudio, только синтез) ----------
+let AC=null;
+function audio(){ if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+  if(AC&&AC.state==='suspended') AC.resume(); return AC; }
+function beep(f=440,d=.12,type='sine',vol=.15,delay=0){ const c=audio(); if(!c)return;
+  const o=c.createOscillator(),g=c.createGain(); o.type=type; o.frequency.value=f;
+  g.gain.setValueAtTime(vol,c.currentTime+delay); g.gain.exponentialRampToValueAtTime(.001,c.currentTime+delay+d);
+  o.connect(g).connect(c.destination); o.start(c.currentTime+delay); o.stop(c.currentTime+delay+d+.02); }
+const sfx={ ok(){beep(660,.1);beep(880,.12,'sine',.15,.09)}, scan(){beep(520,.06,'square',.06)},
+  hit(){beep(120,.2,'sawtooth',.22)}, win(){[523,659,784,1047].forEach((f,i)=>beep(f,.18,'triangle',.18,i*.14))},
+  lose(){[330,262,196].forEach((f,i)=>beep(f,.3,'sawtooth',.18,i*.18))} };
+
+// ---------- сцена ----------
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,4000);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+$('game').appendChild(renderer.domElement);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+
+scene.add(new THREE.AmbientLight(0x334466,.9));
+const sunLight=new THREE.PointLight(0xffeecc,2.4,0,1.4); scene.add(sunLight);
+
+// звёзды
+{
+  const g=new THREE.BufferGeometry(), n=1200, pos=new Float32Array(n*3);
+  for(let i=0;i<n;i++){ const r=1400+Math.random()*600, t=Math.random()*Math.PI*2, p=Math.acos(2*Math.random()-1);
+    pos[i*3]=r*Math.sin(p)*Math.cos(t); pos[i*3+1]=r*Math.cos(p); pos[i*3+2]=r*Math.sin(p)*Math.sin(t); }
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  scene.add(new THREE.Points(g,new THREE.PointsMaterial({color:0xbfd4ff,size:2.2,sizeAttenuation:false})));
+}
+
+// солнце
+const SUN_R=11;
+const sun=new THREE.Mesh(new THREE.SphereGeometry(SUN_R,24,18),new THREE.MeshBasicMaterial({color:0xffc832}));
+scene.add(sun);
+const halo=new THREE.Mesh(new THREE.SphereGeometry(SUN_R*1.5,18,14),
+  new THREE.MeshBasicMaterial({color:0xff9500,transparent:true,opacity:.18,side:THREE.BackSide}));
+scene.add(halo);
+
+// планеты
+const PLANETS=[
+  {name:'Меркурий', color:0x9c8d7c, size:2.0, dist:42,  spd:.050},
+  {name:'Венера',   color:0xe0b060, size:3.4, dist:62,  spd:.040},
+  {name:'Земля',    color:0x3f7fdf, size:3.6, dist:84,  spd:.032},
+  {name:'Марс',     color:0xd1603d, size:2.7, dist:106, spd:.026},
+  {name:'Юпитер',   color:0xd8a56b, size:8.0, dist:152, spd:.016},
+  {name:'Сатурн',   color:0xe4cf9a, size:7.0, dist:196, spd:.012, ring:true},
+  {name:'Уран',     color:0x7fd4d8, size:4.8, dist:234, spd:.009},
+  {name:'Нептун',   color:0x4466e0, size:4.6, dist:268, spd:.007},
+];
+const bodies=[];
+for(const p of PLANETS){
+  const m=new THREE.Mesh(new THREE.SphereGeometry(p.size,20,16),
+    new THREE.MeshStandardMaterial({color:p.color,roughness:.85,metalness:.05}));
+  if(p.ring){ const r=new THREE.Mesh(new THREE.TorusGeometry(p.size*1.8,p.size*.28,2,40),
+      new THREE.MeshBasicMaterial({color:0xcbb98a,transparent:true,opacity:.7}));
+    r.rotation.x=Math.PI/2.4; m.add(r); }
+  scene.add(m);
+  bodies.push({def:p,mesh:m,angle:Math.random()*Math.PI*2,scanned:false,marker:null,
+    scanR:p.size*2.6+9});
+}
+
+// астероидный пояс (между Марсом и Юпитером)
+const belt=[]; // {x,z} позиции + инстансы
+const beltMesh=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(.9,0),
+  new THREE.MeshStandardMaterial({color:0x8a8578,roughness:1}),170);
+{
+  const dummy=new THREE.Object3D();
+  for(let i=0;i<170;i++){
+    const a=Math.random()*Math.PI*2, r=118+Math.random()*22;
+    const x=Math.cos(a)*r, z=Math.sin(a)*r;
+    belt.push({x,z});
+    dummy.position.set(x,(Math.random()-.5)*6,z);
+    dummy.rotation.set(Math.random()*3,Math.random()*3,Math.random()*3);
+    const s=.4+Math.random()*1.1; dummy.scale.set(s,s,s);
+    dummy.updateMatrix(); beltMesh.setMatrixAt(i,dummy.matrix);
+  }
+  beltMesh.instanceMatrix.needsUpdate=true;
+  scene.add(beltMesh);
+}
+
+// ---------- корабль ----------
+const ship=new THREE.Group();
+{
+  const hull=new THREE.Mesh(new THREE.CapsuleGeometry(1.1,2.2,4,10),
+    new THREE.MeshStandardMaterial({color:0xdfe8f5,metalness:.6,roughness:.35}));
+  hull.rotation.z=Math.PI/2; hull.position.y=-.4; ship.add(hull);
+  const dome=new THREE.Mesh(new THREE.SphereGeometry(1.35,18,14,0,Math.PI*2,0,Math.PI/2),
+    new THREE.MeshPhongMaterial({color:0x9fd8ff,transparent:true,opacity:.28,shininess:120,specular:0xffffff,side:THREE.DoubleSide}));
+  dome.position.y=.2; ship.add(dome);
+  const pilot=new THREE.Mesh(new THREE.SphereGeometry(.5,10,8),new THREE.MeshStandardMaterial({color:0xffb47a}));
+  pilot.position.y=.5; ship.add(pilot);
+  const eng=new THREE.Mesh(new THREE.ConeGeometry(.7,1.4,10),
+    new THREE.MeshStandardMaterial({color:0x556,emissive:0x2244aa,emissiveIntensity:.6}));
+  eng.rotation.x=-Math.PI/2; eng.position.set(0,-.4,-2); ship.add(eng);
+  ship.userData.engine=eng;
+}
+scene.add(ship);
+
+// ---------- состояние ----------
+let running=false, won=false;
+const S={yaw:0,speed:0,x:0,z:110,hull:100,score:0,scanned:0,scanP:0,scanTarget:null,
+  hitCd:0,msgCd:0};
+const keys={};
+addEventListener('keydown',e=>{keys[e.code]=true; audio(); if(['ArrowUp','ArrowDown','Space'].includes(e.code))e.preventDefault();});
+addEventListener('keyup',e=>{keys[e.code]=false;});
+
+// джойстик
+const joy={on:false,id:null,dx:0,dy:0};
+function joyPos(e){ const r=el.joy.getBoundingClientRect();
+  let dx=(e.clientX-(r.left+r.width/2))/(r.width/2), dy=(e.clientY-(r.top+r.height/2))/(r.height/2);
+  const m=Math.hypot(dx,dy); if(m>1){dx/=m;dy/=m;} joy.dx=dx; joy.dy=dy;
+  el.stick.style.transform=`translate(${dx*36}px,${dy*36}px)`; }
+el.joy.addEventListener('pointerdown',e=>{joy.on=true;joy.id=e.pointerId;el.joy.setPointerCapture(e.pointerId);joyPos(e);audio();});
+el.joy.addEventListener('pointermove',e=>{if(joy.on&&e.pointerId===joy.id)joyPos(e);});
+function joyEnd(e){ if(joy.on&&e.pointerId===joy.id){joy.on=false;joy.dx=joy.dy=0;el.stick.style.transform='translate(0,0)';} }
+el.joy.addEventListener('pointerup',joyEnd); el.joy.addEventListener('pointercancel',joyEnd);
+
+function toast(t){ el.toast.textContent=t; el.toast.style.opacity=1;
+  clearTimeout(toast._t); toast._t=setTimeout(()=>el.toast.style.opacity=0,2200); }
+
+function resetGame(){
+  Object.assign(S,{yaw:0,speed:0,x:0,z:110,hull:100,score:0,scanned:0,scanP:0,scanTarget:null,hitCd:0});
+  won=false;
+  for(const b of bodies){ b.scanned=false; b.scanP=0;
+    if(b.marker){ scene.remove(b.marker); b.marker=null; } }
+  el.score.textContent=0; el.pcount.textContent=0; el.hull.style.width='100%';
+  el.warn.style.opacity=0; el.scan.style.display='none'; el.compass.style.display='none';
+  el.joy.style.display='block'; el.hud.style.display='flex';
+}
+
+function startGame(){ audio(); el.start.classList.add('hidden'); resetGame(); running=true;
+  toast('Вега: «Лети к ближайшей планете, Ася. Стрелка-указатель справа поможет.»'); }
+$('startbtn').addEventListener('click',startGame);
+$('restartbtn').addEventListener('click',()=>{el.end.classList.add('hidden');resetGame();running=true;});
+
+function finish(win){
+  running=false; el.joy.style.display='none'; el.compass.style.display='none'; el.scan.style.display='none';
+  el.endscore.textContent=S.score;
+  if(win){ won=true; sfx.win();
+    el.endtitle.textContent='🌌 МИССИЯ ВЫПОЛНЕНА';
+    el.endtext.innerHTML='Вега собрала все ядра данных. Купол мягко мерцает: «Спасение готово, пилот. Земля спасена — твоя вина зачтена. Ты — герой двух миров».';
+  }else{ sfx.lose();
+    el.endtitle.textContent='💥 КОРАБЛЬ ПОТЕРЯН';
+    el.endtext.textContent='Купол треснул, веб-сигнал地球的 оборвался… Солнечная система остаётся тайной. Попробуй снова — в следующий раз обходи солнце и пояс.';
+  }
+  el.end.classList.remove('hidden');
+}
+
+function damage(n,snd){
+  if(S.hitCd>0) return; S.hitCd=.7; S.hull-=n; sfx.hit();
+  if(S.hull<=0){ S.hull=0; finish(false); }
+}
+
+// ---------- игровой цикл ----------
+const clock=new THREE.Clock();
+const tmp=new THREE.Vector3();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),.05);
+
+  // орбиты планет
+  for(const b of bodies){ b.angle+=b.def.spd*dt*.35;
+    b.mesh.position.set(Math.cos(b.angle)*b.def.dist,0,Math.sin(b.angle)*b.def.dist); }
+
+  if(running){
+    // управление
+    let turn=0, thr=0;
+    if(joy.on){ turn=joy.dx; thr=-joy.dy; }
+    if(keys.KeyA||keys.ArrowLeft) turn-=1; if(keys.KeyD||keys.ArrowRight) turn+=1;
+    if(keys.KeyW||keys.ArrowUp) thr+=1; if(keys.KeyS||keys.ArrowDown) thr-=1;
+    turn=THREE.MathUtils.clamp(turn,-1,1); thr=THREE.MathUtils.clamp(thr,-1,1);
+
+    S.yaw-=turn*1.9*dt;
+    S.speed+=thr*38*dt; S.speed*= (1-1.1*dt); // трение
+    S.speed=THREE.MathUtils.clamp(S.speed,-16,52);
+    S.x+=Math.sin(S.yaw)*S.speed*dt; S.z+=Math.cos(S.yaw)*S.speed*dt;
+
+    // границы
+    const rr=Math.hypot(S.x,S.z);
+    if(rr>330){ const k=330/rr; S.x*=k; S.z*=k; S.speed*=.4; }
+
+    ship.position.set(S.x,0,S.z); ship.rotation.y=S.yaw;
+    ship.userData.engine.material.emissiveIntensity=.4+Math.abs(S.speed)/52*1.4;
+
+    // камера
+    tmp.set(S.x-Math.sin(S.yaw)*15, 7.5, S.z-Math.cos(S.yaw)*15);
+    camera.position.lerp(tmp,1-Math.pow(.0015,dt));
+    camera.lookAt(S.x+Math.sin(S.yaw)*6,1.2,S.z+Math.cos(S.yaw)*6);
+
+    // солнце: жар
+    const dSun=rr;
+    if(dSun<58){ const dmg=(58-dSun)*.5*dt; S.hull-=dmg; el.warn.style.opacity=Math.min(1,(58-dSun)/22);
+      if(S.msgCd<=0){ toast('⚠ Вега: «Жар! Отодвинься от Солнца!»'); S.msgCd=3; }
+      if(S.hull<=0){S.hull=0;finish(false);} }
+    else el.warn.style.opacity=0;
+
+    // астероиды
+    S.hitCd=Math.max(0,S.hitCd-dt); S.msgCd=Math.max(0,S.msgCd-dt);
+    for(const a of belt){ const dx=S.x-a.x, dz=S.z-a.z;
+      if(dx*dx+dz*dz<9){ damage(9); S.speed*=-.3;
+        if(S.msgCd<=0){ toast('💥 Удар об астероид!'); S.msgCd=2.5; } break; } }
+
+    // столкновение с планетами + сканирование
+    let nearest=null, nd=1e9;
+    for(const b of bodies){
+      const d=Math.hypot(S.x-b.mesh.position.x,S.z-b.mesh.position.z);
+      if(d<b.def.size+2.2){ const k=(b.def.size+2.2)/(d||1); // отброс
+        S.x=b.mesh.position.x+(S.x-b.mesh.position.x)*k;
+        S.z=b.mesh.position.z+(S.z-b.mesh.position.z)*k;
+        damage(6); S.speed*=.3; }
+      if(!b.scanned&&d<nd){ nd=d; nearest=b; }
+      if(!b.scanned&&d<b.scanR){ b.scanP=(b.scanP||0)+dt;
+        if(Math.random()<dt*6) sfx.scan();
+        if(b.scanP>=2){ b.scanned=true; S.scanned++; S.score+=100; sfx.ok();
+          b.marker=new THREE.Mesh(new THREE.TorusGeometry(b.def.size*1.6,.35,8,40),
+            new THREE.MeshBasicMaterial({color:0x4dff88}));
+          b.marker.rotation.x=Math.PI/2; b.mesh.add(b.marker);
+          toast(`✅ ${b.def.name}: ядро данных получено! (+100)`);
+          el.score.textContent=S.score; el.pcount.textContent=S.scanned;
+          if(S.scanned===8){ S.score+=300; el.score.textContent=S.score; finish(true); }
+        }
+      } else if(!b.scanned) b.scanP=Math.max(0,(b.scanP||0)-dt*2);
+    }
+    // UI сканирования + компас
+    if(nearest&&nd<nearest.scanR){
+      el.scan.style.display='block'; el.scantarget.textContent=nearest.def.name;
+      el.scanbar.style.width=Math.min(100,(nearest.scanP||0)/2*100)+'%';
+      el.compass.style.display='none';
+    }else{
+      el.scan.style.display='none';
+      if(nearest){ el.compass.style.display='block';
+        const vx=nearest.mesh.position.x-S.x, vz=nearest.mesh.position.z-S.z;
+        const fx=Math.sin(S.yaw), fz=Math.cos(S.yaw), rx=fz, rz=-fx;
+        const ang=Math.atan2(vx*rx+vz*rz, vx*fx+vz*fz)*180/Math.PI;
+        el.arrow.style.transform=`rotate(${ang}deg)`;
+      }else el.compass.style.display='none';
+    }
+    el.speed.textContent=Math.abs(S.speed).toFixed(0);
+    el.hull.style.width=Math.max(0,S.hull)+'%';
+    el.hull.style.background=S.hull>50?'linear-gradient(90deg,#38e07a,#a8e34a)':
+      S.hull>25?'linear-gradient(90deg,#e0c23a,#e08a3a)':'linear-gradient(90deg,#e03a3a,#a02020)';
+  }
+
+  sun.rotation.y+=dt*.1; halo.scale.setScalar(1+Math.sin(clock.elapsedTime*2)*.04);
+  renderer.render(scene,camera);
+}
+animate();
+</script>
+</body>
+</html>
