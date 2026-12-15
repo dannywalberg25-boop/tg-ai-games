@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Рыжий кот: Рыбные крыши</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#0b0f22;
+  font-family:'Segoe UI',system-ui,-apple-system,Roboto,sans-serif;color:#fff;
+  -webkit-user-select:none;user-select:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+canvas{display:block;position:fixed;top:0;left:0}
+#hud{position:fixed;top:0;left:0;right:0;padding:10px 12px;display:flex;justify-content:space-between;
+  align-items:flex-start;pointer-events:none;z-index:10;font-size:15px;gap:8px;
+  padding-top:max(10px,env(safe-area-inset-top))}
+.pill{background:rgba(10,14,36,.55);border:1px solid rgba(255,255,255,.15);border-radius:14px;
+  padding:6px 11px;white-space:nowrap;text-shadow:0 2px 6px rgba(0,0,0,.7);font-weight:600}
+#mute{pointer-events:auto;cursor:pointer;font-size:17px;line-height:1}
+#ctrl{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-between;align-items:flex-end;
+  padding:16px 18px calc(16px + env(safe-area-inset-bottom));z-index:10;pointer-events:none}
+.grp{display:flex;gap:12px}
+.btn{pointer-events:auto;width:72px;height:72px;border-radius:50%;background:rgba(18,24,56,.5);
+  border:2px solid rgba(255,255,255,.2);display:flex;align-items:center;justify-content:center;
+  font-size:26px;font-weight:700;color:#fff;transition:background .06s}
+.btn.jump{width:94px;height:94px;font-size:15px;letter-spacing:.5px;border-color:rgba(255,190,90,.45)}
+.btn.on{background:rgba(255,175,60,.45);border-color:rgba(255,215,140,.9)}
+#overlay{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(circle at 50% 35%,rgba(30,40,90,.75),rgba(5,8,22,.94));backdrop-filter:blur(3px)}
+#overlay.hide{display:none}
+.card{text-align:center;padding:26px 22px;max-width:340px;width:88%}
+.card h1{font-size:26px;margin:0 0 6px;color:#ffc861;text-shadow:0 3px 12px rgba(0,0,0,.6)}
+.card h2{font-size:24px;margin:0 0 8px}
+.card p{margin:8px 0;font-size:15px;line-height:1.5;opacity:.92}
+.big{font-size:44px;margin:4px 0}
+.play{margin-top:16px;padding:14px 34px;font-size:19px;font-weight:700;border:none;border-radius:16px;
+  background:linear-gradient(180deg,#ffc861,#f08a3c);color:#2a1704;cursor:pointer;
+  box-shadow:0 6px 18px rgba(240,138,60,.4)}
+.play:active{transform:translateY(2px)}
+#toast{position:fixed;top:22%;left:0;right:0;text-align:center;z-index:15;pointer-events:none;
+  font-size:22px;font-weight:800;color:#ffd479;text-shadow:0 3px 10px rgba(0,0,0,.8);opacity:0;transition:opacity .18s}
+#toast.show{opacity:1}
+.small{font-size:13px;opacity:.7}
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div class="pill" id="fishP">🐟 0 / 0</div>
+  <div class="pill" id="livesP">❤️❤️❤️</div>
+  <div class="pill" id="mute">🔊</div>
+</div>
+
+<div id="toast"></div>
+
+<div id="ctrl">
+  <div class="grp"><div class="btn" id="bL">◀</div><div class="btn" id="bR">▶</div></div>
+  <div class="btn jump" id="bJ">ПРЫЖОК</div>
+</div>
+
+<div id="overlay">
+  <div class="card">
+    <div class="big">🐈</div>
+    <h1>Рыжий кот:<br>Рыбные крыши</h1>
+    <p>Собирай всю рыбу на крышах ночного города и не падай в пропасти!</p>
+    <p class="small">Клавиатура: ← → / A D — бег, Пробел / ↑ — прыжок.<br>На телефоне — кнопки внизу экрана.</p>
+    <button class="play" id="btnPlay">Играть</button>
+  </div>
+</div>
+
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const tg=(window.Telegram&&window.Telegram.WebApp)||null;
+if(tg){try{tg.ready();tg.expand();}catch(e){}}
+function hap(t){try{if(tg&&tg.HapticFeedback&&tg.HapticFeedback[t])tg.HapticFeedback[t]();}catch(e){}}
+
+/* ================= ЗВУК (WebAudio) ================= */
+let actx=null,master=null,muted=false;
+function initAudio(){
+  if(actx)return;
+  const AC=window.AudioContext||window.webkitAudioContext; if(!AC)return;
+  actx=new AC(); master=actx.createGain(); master.gain.value=0.32; master.connect(actx.destination);
+}
+function resumeAudio(){ initAudio(); if(actx&&actx.state==='suspended'){actx.resume().catch(()=>{});} }
+function tone(f0,f1,dur,type,vol,delay){
+  if(!actx||muted)return;
+  const t=actx.currentTime+(delay||0);
+  const o=actx.createOscillator(),g=actx.createGain();
+  o.type=type||'square'; o.frequency.setValueAtTime(Math.max(20,f0),t);
+  if(f1&&f1!==f0) o.frequency.exponentialRampToValueAtTime(Math.max(20,f1),t+dur);
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(vol,t+0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t+dur+0.03);
+}
+function noise(dur,vol){
+  if(!actx||muted)return;
+  const n=Math.floor(actx.sampleRate*dur), buf=actx.createBuffer(1,n,actx.sampleRate), d=buf.getChannelData(0);
+  for(let i=0;i<n;i++) d[i]=(Math.random()*2-1)*(1-i/n);
+  const s=actx.createBufferSource(); s.buffer=buf;
+  const g=actx.createGain(); g.gain.value=vol;
+  const f=actx.createBiquadFilter(); f.type='lowpass'; f.frequency.value=1200;
+  s.connect(f); f.connect(g); g.connect(master); s.start();
+}
+const sfxJump =()=>{tone(300,780,0.15,'square',0.26);};
+const sfxFish =()=>{tone(880,900,0.07,'triangle',0.22); tone(1320,1330,0.12,'triangle',0.2,0.07);};
+const sfxHurt =()=>{tone(420,70,0.38,'sawtooth',0.25); noise(0.25,0.16);};
+const sfxWin  =()=>{[523,659,784,1047].forEach((f,i)=>tone(f,f,0.18,'triangle',0.22,i*0.13));};
+const sfxOver =()=>{[400,330,260,180].forEach((f,i)=>tone(f,f,0.24,'square',0.2,i*0.16));};
+
+/* ================= СЦЕНА ================= */
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x0d1230);
+scene.fog=new THREE.Fog(0x0d1230,34,98);
+
+const camera=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,0.1,220);
+let camDist=17;
+
+const renderer=new THREE.WebGLRenderer({antialias:(window.devicePixelRatio||1)<2,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xa9c4ff,0x2a1f2a,0.75));
+const sun=new THREE.DirectionalLight(0xffe3b8,0.85); sun.position.set(8,14,10); scene.add(sun);
+
+/* ---------- фон ---------- */
+const skyGroup=new THREE.Group(); scene.add(skyGroup);
+(function stars(){
+  const n=260, pos=new Float32Array(n*3);
+  for(let i=0;i<n;i++){
+    pos[i*3]=(Math.random()-0.5)*160;
+    pos[i*3+1]=8+Math.random()*40;
+    pos[i*3+2]=-60-Math.random()*30;
+  }
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  skyGroup.add(new THREE.Points(g,new THREE.PointsMaterial({color:0xffffff,size:0.55,sizeAttenuation:true,fog:false})));
+})();
+const moon=new THREE.Mesh(new THREE.SphereGeometry(3.4,18,14),new THREE.MeshBasicMaterial({color:0xfff4cf}));
+moon.position.set(16,17,-70); skyGroup.add(moon);
+
+const cityFar=new THREE.Group(); scene.add(cityFar);
+(function city(){
+  const mat=new THREE.MeshLambertMaterial({color:0x1a2140});
+  const lit=new THREE.MeshBasicMaterial({color:0xffcf6b});
+  for(let i=0;i<70;i++){
+    const w=3+Math.random()*5,h=6+Math.random()*22;
+    const x=-50+i*3.2+Math.random()*2;
+    const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,4),mat);
+    m.position.set(x,-12+h/2,-38-Math.random()*22);
+    cityFar.add(m);
+    if(Math.random()<0.5){
+      const q=new THREE.Mesh(new THREE.PlaneGeometry(0.7,0.7),lit);
+      q.position.set(x+(Math.random()-0.5)*w*0.6,-12+h*0.8,m.position.z+2.1);
+      cityFar.add(q);
+    }
+  }
+})();
+const street=new THREE.Mesh(new THREE.PlaneGeometry(400,60),new THREE.MeshBasicMaterial({color:0x070a18}));
+street.rotation.x=-Math.PI/2; street.position.set(50,-11.9,-4); scene.add(street);
+
+/* ---------- материалы ---------- */
+const M={
+  orange:new THREE.MeshLambertMaterial({color:0xf0862f}),
+  dark:new THREE.MeshLambertMaterial({color:0xcf6a20}),
+  cream:new THREE.MeshLambertMaterial({color:0xfff1dc}),
+  black:new THREE.MeshBasicMaterial({color:0x181820}),
+  pink:new THREE.MeshLambertMaterial({color:0xff8fa6}),
+  roof:new THREE.MeshLambertMaterial({color:0x2b3350}),
+  brick:new THREE.MeshLambertMaterial({color:0x6b3f3f}),
+  gold:new THREE.MeshLambertMaterial({color:0xffc247,emissive:0x6a4300}),
+  glow:new THREE.MeshBasicMaterial({color:0xffe6a0,transparent:true,opacity:0.45}),
+  gray:new THREE.MeshLambertMaterial({color:0x9aa2b5}),
+  wing:new THREE.MeshLambertMaterial({color:0xd7dbe6})
+};
+
+/* ---------- текстура фасада ---------- */
+function facadeTex(){
+  const c=document.createElement('canvas'); c.width=c.height=128; const x=c.getContext('2d');
+  x.fillStyle='#39425f'; x.fillRect(0,0,128,128);
+  for(let i=0;i<4;i++)for(let j=0;j<4;j++){
+    const on=Math.random()<0.55;
+    x.fillStyle=on?'#ffd583':'#242b45';
+    x.fillRect(14+i*30,14+j*30,20,20);
+  }
+  const t=new THREE.CanvasTexture(c);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping;
+  return t;
+}
+
+/* ================= КОТ ================= */
+function makeCat(){
+  const g=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.SphereGeometry(0.5,14,10),M.orange);
+  body.scale.set(1.25,0.86,0.86); body.position.y=0.56; g.add(body);
+  for(let i=0;i<3;i++){
+    const s=new THREE.Mesh(new THREE.BoxGeometry(0.1,0.16,0.62),M.dark);
+    s.position.set(-0.22+i*0.28,0.98,0); g.add(s);
+  }
+  const belly=new THREE.Mesh(new THREE.SphereGeometry(0.3,10,8),M.cream);
+  belly.scale.set(1.1,0.6,0.75); belly.position.set(0.15,0.32,0); g.add(belly);
+
+  const head=new THREE.Group(); head.position.set(0.62,1.02,0); g.add(head);
+  head.add(new THREE.Mesh(new THREE.SphereGeometry(0.4,14,11),M.orange));
+  const muz=new THREE.Mesh(new THREE.SphereGeometry(0.2,10,8),M.cream);
+  muz.position.set(0.3,-0.09,0); muz.scale.set(1,0.75,1.05); head.add(muz);
+  const nose=new THREE.Mesh(new THREE.SphereGeometry(0.07,8,6),M.pink);
+  nose.position.set(0.46,-0.02,0); head.add(nose);
+  for(const sz of [1,-1]){
+    const eye=new THREE.Mesh(new THREE.SphereGeometry(0.11,10,8),M.cream);
+    eye.position.set(0.29,0.13,0.17*sz); head.add(eye);
+    const pu=new THREE.Mesh(new THREE.SphereGeometry(0.055,8,6),M.black);
+    pu.position.set(0.37,0.13,0.17*sz); head.add(pu);
+    const ear=new THREE.Mesh(new THREE.ConeGeometry(0.17,0.34,7),M.orange);
+    ear.position.set(0.0,0.36,0.2*sz); ear.rotation.x=0.25*sz; head.add(ear);
+    const inr=new THREE.Mesh(new THREE.ConeGeometry(0.09,0.2,6),M.pink);
+    inr.position.set(0.05,0.35,0.2*sz); inr.rotation.x=0.25*sz; head.add(inr);
+  }
+  const legs=[];
+  [[0.36,0.22],[0.36,-0.22],[-0.34,0.22],[-0.34,-0.22]].forEach(p=>{
+    const hip=new THREE.Group(); hip.position.set(p[0],0.44,p[1]);
+    const l=new THREE.Mesh(new THREE.BoxGeometry(0.16,0.42,0.16),M.orange);
+    l.position.y=-0.2; hip.add(l);
+    const paw=new THREE.Mesh(new THREE.BoxGeometry(0.19,0.1,0.19),M.cream);
+    paw.position.y=-0.4; hip.add(paw);
+    g.add(hip); legs.push(hip);
+  });
+  const tailG=new THREE.Group(); tailG.position.set(-0.6,0.68,0); g.add(tailG);
+  const curve=new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0,0,0),new THREE.Vector3(-0.3,0.12,0.06),
+    new THREE.Vector3(-0.55,0.45,0),new THREE.Vector3(-0.5,0.85,-0.06)]);
+  tailG.add(new THREE.Mesh(new THREE.TubeGeometry(curve,12,0.085,6,false),M.orange));
+  const tip=new THREE.Mesh(new THREE.SphereGeometry(0.1,8,6),M.cream); tip.position.set(-0.5,0.85,-0.06); tailG.add(tip);
+
+  return {g:g,legs:legs,tail:tailG,head:head,body:body};
+}
+const cat=makeCat(); scene.add(cat.g);
+
+const shadow=new THREE.Mesh(new THREE.CircleGeometry(0.55,18),
+  new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:0.35}));
+shadow.rotation.x=-Math.PI/2; scene.add(shadow);
+
+/* ================= СУЩНОСТИ ================= */
+function makeFish(){
+  const g=new THREE.Group();
+  const b=new THREE.Mesh(new THREE.SphereGeometry(0.3,10,8),M.gold); b.scale.set(1.45,0.75,0.62); g.add(b);
+  const t=new THREE.Mesh(new THREE.ConeGeometry(0.2,0.34,4),M.gold);
+  t.rotation.z=Math.PI/2; t.position.x=-0.46; g.add(t);
+  const f=new THREE.Mesh(new THREE.ConeGeometry(0.12,0.2,4),M.gold);
+  f.position.set(-0.02,0.22,0); g.add(f);
+  const e=new THREE.Mesh(new THREE.SphereGeometry(0.05,6,6),M.black); e.position.set(0.27,0.07,0.16); g.add(e);
+  const r=new THREE.Mesh(new THREE.TorusGeometry(0.52,0.03,5,18),M.glow); g.add(r);
+  return g;
+}
+function makePigeon(){
+  const g=new THREE.Group();
+  const b=new THREE.Mesh(new THREE.SphereGeometry(0.32,10,8),M.gray); b.scale.set(1.25,0.85,0.8); g.add(b);
+  const h=new THREE.Mesh(new THREE.SphereGeometry(0.2,10,8),M.gray); h.position.set(0.32,0.26,0); g.add(h);
+  const bk=new THREE.Mesh(new THREE.ConeGeometry(0.06,0.16,6),M.pink);
+  bk.rotation.z=-Math.PI/2; bk.position.set(0.53,0.24,0); g.add(bk);
+  const w=[];
+  for(const s of [1,-1]){
+    const p=new THREE.Group(); p.position.set(0,0.12,0.2*s);
+    const m=new THREE.Mesh(new THREE.BoxGeometry(0.42,0.06,0.5),M.wing); m.position.z=0.24*s; p.add(m);
+    g.add(p); w.push(p);
+  }
+  return {g:g,w:w};
+}
+
+/* ================= УРОВЕНЬ ================= */
+const levelGroup=new THREE.Group(); scene.add(levelGroup);
+const level={buildings:[],fish:[],pigeons:[]};
+
+function disposeLevel(){
+  levelGroup.traverse(o=>{ if(o.geometry)o.geometry.dispose(); });
+  while(levelGroup.children.length) levelGroup.remove(levelGroup.children[0]);
+  level.buildings.length=0; level.fish.length=0; level.pigeons.length=0;
+}
+
+function genLevel(){
+  disposeLevel();
+  const B=level.buildings;
+  let x=-4,w=15,top=0;
+  B.push({x:x,w:w,top:top,cp:true});
+  x+=w; let prev=top;
+  const N=12;
+  for(let i=0;i<N;i++){
+    const gap=2.3+Math.random()*1.4;
+    x+=gap;
+    const bw=5.5+Math.random()*4.5;
+    let nt=prev+(Math.random()*4.6-2.3);
+    nt=Math.max(-2,Math.min(6.5,nt));
+    if(nt-prev>2.0) nt=prev+2.0;
+    B.push({x:x,w:bw,top:nt});
+    const nf=1+(Math.random()<0.55?1:0);
+    for(let k=0;k<nf;k++){
+      level.fish.push({x:x+bw*(k+1)/(nf+1),y:nt+1.35});
+    }
+    if(Math.random()<0.4) level.fish.push({x:x+bw*0.5,y:nt+2.7});
+    if(Math.random()<0.6) level.fish.push({x:x-gap/2,y:Math.max(prev,nt)+2.1});
+    prev=nt; x+=bw;
+  }
+  level.endX=x;
+
+  // геометрия домов
+  for(const b of B){
+    const bot=-12,h=b.top-bot;
+    const tex=facadeTex(); tex.repeat.set(Math.max(1,Math.round(b.w/2.6)),Math.max(1,Math.round(h/2.6)));
+    const fm=new THREE.MeshLambertMaterial({map:tex});
+    const mesh=new THREE.Mesh(new THREE.BoxGeometry(b.w,h,4),[fm,fm,M.roof,M.roof,fm,fm]);
+    mesh.position.set(b.x+b.w/2,bot+h/2,-2.5);
+    levelGroup.add(mesh);
+    const edge=new THREE.Mesh(new THREE.BoxGeometry(b.w+0.35,0.28,4.35),new THREE.MeshLambertMaterial({color:0x1c2138}));
+    edge.position.set(b.x+b.w/2,b.top-0.02,-2.5); levelGroup.add(edge);
+    if(b.w>5&&Math.random()<0.8){
+      const ch=new THREE.Mesh(new THREE.BoxGeometry(1,1.3,1),M.brick);
+      const cx=b.x+0.9+Math.random()*(b.w-1.8);
+      ch.position.set(cx,b.top+0.65,-1.8); levelGroup.add(ch);
+    }
+  }
+  // рыба
+  for(const f of level.fish){
+    const m=makeFish(); m.position.set(f.x,f.y,0); levelGroup.add(m);
+    f.mesh=m; f.got=false; f.ph=Math.random()*6.28;
+  }
+  // голуби
+  for(const b of B){
+    if(b.w>6&&Math.random()<0.42&&level.pigeons.length<6){
+      const p=makePigeon();
+      const y=b.top+2.2+Math.random()*1.2;
+      const cx=b.x+b.w/2;
+      p.x0=b.x+0.8; p.x1=b.x+b.w-0.8; p.y=y; p.t=Math.random()*6; p.sp=0.5+Math.random()*0.5;
+      p.mesh=p.g; levelGroup.add(p.g); level.pigeons.push(p);
+    }
+  }
+}
+
+/* ================= СОСТОЯНИЕ ================= */
+const P={x:2,y:0,vx:0,vy:0,onGround:false,face:1,cp:null,invuln:0,coyote:0,jbuf:0,jheld:false};
+let state='start',lives=3,fishGot=0,fishTotal=0,t0=0,blink=0;
+
+function resetGame(){
+  genLevel();
+  fishTotal=level.fish.length; fishGot=0; lives=3; t0=performance.now();
+  P.x=2; P.y=level.buildings[0].top; P.vx=0; P.vy=0; P.face=1; P.invuln=1.2; P.cp=level.buildings[0];
+  updateHUD();
+}
+function updateHUD(){
+  document.getElementById('fishP').textContent='🐟 '+fishGot+' / '+fishTotal;
+  let s=''; for(let i=0;i<3;i++) s+= i<lives?'❤️':'🖤';
+  document.getElementById('livesP').textContent=s;
+}
+let toastT=null;
+function toast(txt){
+  const el=document.getElementById('toast'); el.textContent=txt; el.classList.add('show');
+  clearTimeout(toastT); toastT=setTimeout(()=>el.classList.remove('show'),1100);
+}
+
+function hurt(fall){
+  if(P.invuln>0&&!fall) return;
+  lives--; updateHUD(); sfxHurt(); hap('impact');
+  if(lives<=0){ gameOver(); return; }
+  toast(fall?'Ой! Пропасть…':'Ай! Голубь!');
+  P.x=(P.cp?P.cp.x:0)+Math.min(2,(P.cp?P.cp.w:4)*0.3);
+  P.y=(P.cp?P.cp.top:0)+0.02; P.vx=0; P.vy=0; P.invuln=1.6; P.face=1;
+}
+function gameOver(){ state='over'; sfxOver(); showOverlay('over'); }
+function winGame(){ state='win'; sfxWin(); hap('notification'); showOverlay('win'); }
+
+const overlay=document.getElementById('overlay');
+function showOverlay(kind){
+  overlay.classList.remove('hide');
+  const card=overlay.querySelector('.card');
+  if(kind==='win'){
+    const sec=((performance.now()-t0)/1000).toFixed(1);
+    card.innerHTML='<div class="big">🏆</div><h2>Победа!</h2>'+
+      '<p>Кот собрал всю рыбу: <b>'+fishGot+'</b> шт.</p><p class="small">Время: '+sec+' сек</p>'+
+      '<button class="play" id="btnPlay">Играть снова</button>';
+  }else{
+    card.innerHTML='<div class="big">😿</div><h2>Игра окончена</h2>'+
+      '<p>Рыбы собрано: <b>'+fishGot+' / '+fishTotal+'</b></p>'+
+      '<p class="small">Попробуй ещё раз — крыши ждут!</p>'+
+      '<button class="play" id="btnPlay">Заново</button>';
+  }
+  document.getElementById('btnPlay').addEventListener('click',startGame);
+}
+function startGame(){ resumeAudio(); resetGame(); state='play'; overlay.classList.add('hide'); }
+document.getElementById('btnPlay').addEventListener('click',startGame);
+
+/* ================= УПРАВЛЕНИЕ ================= */
+const input={left:false,right:false,jump:false};
+function bindBtn(el,key){
+  const on=e=>{e.preventDefault();resumeAudio();input[key]=true;el.classList.add('on');
+    if(key==='jump')P.jbuf=0.16;};
+  const off=e=>{e.preventDefault();input[key]=false;el.classList.remove('on');};
+  el.addEventListener('pointerdown',on);
+  el.addEventListener('pointerup',off);
+  el.addEventListener('pointercancel',off);
+  el.addEventListener('pointerleave',off);
+}
+bindBtn(document.getElementById('bL'),'left');
+bindBtn(document.getElementById('bR'),'right');
+bindBtn(document.getElementById('bJ'),'jump');
+
+const km={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right'};
+addEventListener('keydown',e=>{
+  if(km[e.code]){input[km[e.code]]=true;e.preventDefault();}
+  if(e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW'){
+    resumeAudio(); if(!input.jump)P.jbuf=0.16; input.jump=true; e.preventDefault();
+    if(state!=='play'&&e.code==='Space'&&overlay.classList.contains('hide')===false)startGame();
+  }
+  if(e.code==='KeyR'&&state!=='play')startGame();
+});
+addEventListener('keyup',e=>{
+  if(km[e.code])input[km[e.code]]=false;
+  if(e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW')input.jump=false;
+});
+
+document.getElementById('mute').addEventListener('click',()=>{
+  muted=!muted; document.getElementById('mute').textContent=muted?'🔇':'🔊'; resumeAudio();
+});
+
+/* ================= ФИЗИКА ================= */
+const HW=0.42, SPEED=7.2, GRAV=-34, JUMP=13.6;
+
+function update(dt){
+  const dir=(input.right?1:0)-(input.left?1:0);
+  P.vx+=(dir*SPEED-P.vx)*Math.min(1,dt*16);
+  if(dir!==0)P.face=dir;
+
+  P.coyote=P.onGround?0.11:Math.max(0,P.coyote-dt);
+  P.jbuf=Math.max(0,P.jbuf-dt);
+  if(P.jbuf>0&&(P.onGround||P.coyote>0)){
+    P.vy=JUMP; P.onGround=false; P.coyote=0; P.jbuf=0; sfxJump(); hap('impact');
+  }
+  if(!input.jump&&P.vy>4.5)P.vy=4.5;
+  P.vy=Math.max(-26,P.vy+GRAV*dt);
+
+  const prevY=P.y;
+  P.x+=P.vx*dt;
+  // боковые столкновения
+  for(const b of level.buildings){
+    if(P.x+HW>b.x&&P.x-HW<b.x+b.w&&P.y<b.top-0.03){
+      if(P.x<b.x+b.w*0.5)P.x=b.x-HW-0.002; else P.x=b.x+b.w+HW+0.002;
+      P.vx=0;
+    }
+  }
+  if(P.x<-3.6){P.x=-3.6;P.vx=0;}
+  P.y+=P.vy*dt;
+  P.onGround=false;
+  if(P.vy<=0){
+    for(const b of level.buildings){
+      if(P.x+HW>b.x&&P.x-HW<b.x+b.w&&prevY>=b.top-0.02&&P.y<=b.top){
+        P.y=b.top;P.vy=0;P.onGround=true;P.cp=b;
+      }
+    }
+  }
+  if(P.y<-10){hurt(true);return;}
+
+  P.invuln=Math.max(0,P.invuln-dt);
+
+  // рыба
+  for(const f of level.fish){
+    if(f.got)continue;
+    if(Math.abs(f.mesh.position.x-P.x)<0.85&&Math.abs(f.mesh.position.y-(P.y+0.6))<0.95){
+      f.got=true; levelGroup.remove(f.mesh); fishGot++; updateHUD();
+      sfxFish(); hap('light'); toast('+1 🐟');
+      if(fishGot>=fishTotal){winGame();return;}
+    }
+  }
+  // голуби
+  if(P.invuln<=0){
+    for(const p of level.pigeons){
+      if(Math.abs(p.mesh.position.x-P.x)<0.8&&Math.abs(p.mesh.position.y-(P.y+0.6))<0.85){hurt(false);break;}
+    }
+  }
+}
+
+/* ================= ВИЗУАЛ ================= */
+const clock=new THREE.Clock();
+let camX=0,camY=2,anim=0;
+
+function visuals(dt){
+  anim+=dt;
+  // кот
+  cat.g.position.set(P.x,P.y,0);
+  cat.g.rotation.y=P.face===1?0:Math.PI;
+  const moving=Math.abs(P.vx)>0.6&&P.onGround;
+  const sw=moving?Math.sin(anim*15)*0.75:0;
+  cat.legs[0].rotation.x=sw; cat.legs[3].rotation.x=sw;
+  cat.legs[1].rotation.x=-sw; cat.legs[2].rotation.x=-sw;
+  cat.tail.rotation.y=Math.sin(anim*4.5)*0.4;
+  cat.head.rotation.z=moving?Math.sin(anim*15)*0.05:Math.sin(anim*2)*0.03;
+  cat.g.position.y=P.y+(moving?Math.abs(Math.sin(anim*15))*0.06:0);
+  const hide=P.invuln>0&&Math.floor(anim*14)%2===0;
+  cat.g.visible=!hide;
+
+  // тень
+  let best=null;
+  for(const b of level.buildings){
+    if(P.x>b.x-0.2&&P.x<b.x+b.w+0.2&&b.top<=P.y+0.15){ if(!best||b.top>best.top)best=b; }
+  }
+  if(best&&P.y-best.top<7){
+    const d=P.y-best.top;
+    shadow.visible=true; shadow.position.set(P.x,best.top+0.03,-0.2);
+    const s=Math.max(0.4,1-d/8); shadow.scale.set(s,s,s);
+    shadow.material.opacity=0.35*Math.max(0,1-d/6);
+  } else shadow.visible=false;
+
+  // рыба
+  for(const f of level.fish){
+    if(f.got)continue;
+    f.mesh.rotation.y=anim*2+f.ph;
+    f.mesh.position.y+=Math.sin(anim*3+f.ph)*0.004;
+  }
+  // голуби
+  for(const p of level.pigeons){
+    p.t+=dt*p.sp;
+    const k=(Math.sin(p.t)+1)/2;
+    const nx=p.x0+(p.x1-p.x0)*k;
+    const dirx=nx>p.mesh.position.x?1:-1;
+    p.mesh.position.x=nx; p.mesh.position.y=p.y+Math.sin(p.t*4)*0.22;
+    p.mesh.rotation.y=dirx===1?0:Math.PI;
+    const fl=Math.sin(anim*16)*0.7;
+    p.w[0].rotation.x=-fl; p.w[1].rotation.x=fl;
+  }
+
+  // камера
+  const targetX=P.x+P.face*1.2, targetY=Math.max(1.2,P.y+1.7);
+  const l=Math.min(1,dt*5);
+  camX+=(targetX-camX)*l; camY+=(targetY-camY)*l;
+  camera.position.set(camX,camY,camDist);
+  camera.lookAt(camX,camY-0.4,0);
+  skyGroup.position.x=camX;
+}
+
+function onResize(){
+  const w=innerWidth,h=innerHeight;
+  camera.aspect=w/h; camera.updateProjectionMatrix();
+  renderer.setSize(w,h);
+  camDist=camera.aspect<0.75?23:camera.aspect<1.1?20:17.5;
+}
+addEventListener('resize',onResize); onResize();
+
+/* ================= ЦИКЛ ================= */
+resetGame(); P.x=2; P.y=0;
+function loop(){
+  requestAnimationFrame(loop);
+  const dt=Math.min(0.034,clock.getDelta());
+  if(state==='play')update(dt);
+  visuals(dt);
+  renderer.render(scene,camera);
+}
+loop();
+addEventListener('pointerdown',resumeAudio,{passive:true});
+</script>
+</body>
+</html>
