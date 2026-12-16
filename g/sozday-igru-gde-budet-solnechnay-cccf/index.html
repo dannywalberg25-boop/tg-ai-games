@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Заря: Осколки Солнца</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}
+</script>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#050310;
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#cfeaff;
+    -webkit-user-select:none;user-select:none;touch-action:none;}
+  canvas{position:fixed;inset:0;display:block;}
+  #ui{position:fixed;inset:0;pointer-events:none;z-index:5;}
+  .panel{position:absolute;text-shadow:0 0 8px rgba(0,229,255,.35);}
+  #tl{top:10px;left:12px;font-size:13px;line-height:1.45;}
+  #tl b{color:#8df3ff;font-size:14px;letter-spacing:1px;}
+  #tr{top:10px;right:12px;text-align:right;font-size:13px;}
+  #hullwrap{width:130px;height:8px;background:rgba(255,255,255,.12);border-radius:4px;margin-top:4px;overflow:hidden;}
+  #hullbar{height:100%;width:100%;background:linear-gradient(90deg,#37e08e,#8df3ff);border-radius:4px;transition:width .25s;}
+  #reticle{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;
+    border:1px solid rgba(141,243,255,.55);border-radius:50%;}
+  #reticle:after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;
+    background:#8df3ff;border-radius:50%;}
+  #arrowbox{position:absolute;left:50%;top:50%;width:0;height:0;}
+  #arrow{position:absolute;left:-10px;top:-10px;width:20px;height:20px;color:#7dffce;font-size:18px;line-height:20px;text-align:center;
+    text-shadow:0 0 10px #37e08e;}
+  #toast{position:absolute;left:50%;top:22%;transform:translateX(-50%);max-width:82%;text-align:center;
+    background:rgba(8,18,38,.72);border:1px solid rgba(141,243,255,.35);border-radius:12px;
+    padding:10px 16px;font-size:14px;opacity:0;transition:opacity .4s;}
+  #flash{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(255,40,40,.55) 100%);
+    opacity:0;transition:opacity .12s;}
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(4,6,20,.78);backdrop-filter:blur(6px);pointer-events:auto;text-align:center;padding:20px;box-sizing:border-box;}
+  .overlay h1{margin:0 0 10px;font-size:26px;color:#8df3ff;letter-spacing:2px;text-shadow:0 0 18px rgba(0,229,255,.6);}
+  .overlay p{max-width:520px;font-size:14px;line-height:1.6;color:#bfe3ff;margin:8px 0;}
+  .overlay .hint{font-size:12px;color:#7fa8c9;}
+  .btn{margin-top:18px;padding:14px 34px;font-size:16px;font-weight:700;color:#04121f;cursor:pointer;border:none;border-radius:12px;
+    background:linear-gradient(135deg,#7dffce,#37c8f0);box-shadow:0 0 22px rgba(55,200,240,.55);}
+  #joyzone{position:absolute;left:18px;bottom:18px;width:132px;height:132px;border-radius:50%;
+    background:rgba(141,243,255,.07);border:1px solid rgba(141,243,255,.30);pointer-events:auto;}
+  #knob{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px;border-radius:50%;
+    background:rgba(141,243,255,.35);border:1px solid rgba(141,243,255,.7);}
+  #rbtns{position:absolute;right:14px;bottom:16px;display:flex;flex-direction:column;gap:10px;align-items:flex-end;pointer-events:auto;}
+  .rbtn{width:74px;height:52px;border-radius:14px;background:rgba(141,243,255,.10);border:1px solid rgba(141,243,255,.35);
+    color:#bfe3ff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;}
+  .rbtn.big{height:64px;background:rgba(125,255,206,.16);border-color:rgba(125,255,206,.5);}
+  .hidden{display:none !important;}
+</style>
+</head>
+<body>
+<div id="ui">
+  <div id="flash"></div>
+  <div class="panel" id="tl"><b>ЗАРЯ · ОСКОЛКИ СОЛНЦА</b><br><span id="mission">—</span><br><span id="time">00:00</span> · <span id="score">0</span></div>
+  <div class="panel" id="tr">Осколки: <span id="frags">0/8</span><br>Корпус<div id="hullwrap"><div id="hullbar"></div></div></div>
+  <div id="reticle"></div>
+  <div id="arrowbox"><div id="arrow" class="hidden">&#10148;</div></div>
+  <div id="toast"></div>
+  <div id="joyzone" class="hidden"><div id="knob"></div></div>
+  <div id="rbtns" class="hidden">
+    <div class="rbtn" id="btnUp">&#9650; ВВЕРХ</div>
+    <div class="rbtn" id="btnDn">&#9660; ВНИЗ</div>
+    <div class="rbtn big" id="btnBoost">ФОРСАЖ</div>
+  </div>
+  <div class="overlay" id="start">
+    <h1>ЗАРЯ: ОСКОЛКИ СОЛНЦА</h1>
+    <p>Год 3042. Солнце гаснет: его ядро разбито на <b>8 осколков света</b> и разбросано по планетам Солнечной системы.</p>
+    <p>Ты — пилот корабля «Заря» со стеклянным куполом. Пролети мимо каждой планеты, собери осколки и вернись к Солнцу, чтобы зажечь его заново. Остерегайся астероидов и жаровой зоны — корпус хрупкий.</p>
+    <p class="hint">Джойстик — поворот и тяга · ▲▼ — вверх/вниз · ФОРСАЖ — ускорение.<br>Клавиатура: WASD / стрелки, Пробел — форсаж, R — рестарт.</p>
+    <button class="btn" id="btnStart">НАЧАТЬ ПОЛЁТ</button>
+  </div>
+  <div class="overlay hidden" id="end">
+    <h1 id="endtitle">—</h1>
+    <p id="endtext">—</p>
+    <p id="endstats">—</p>
+    <button class="btn" id="btnRestart">РЕСТАРТ</button>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+
+if (window.Telegram && window.Telegram.WebApp) { try { Telegram.WebApp.ready(); Telegram.WebApp.expand(); } catch(e){} }
+
+const isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+if (isTouch) { document.getElementById('joyzone').classList.remove('hidden'); document.getElementById('rbtns').classList.remove('hidden'); }
+
+const renderer = new THREE.WebGLRenderer({ antialias:true, powerPreference:'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x050310);
+scene.fog = new THREE.FogExp2(0x0a0618, 0.0016);
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth/window.innerHeight, 0.05, 4000);
+
+function canvasTex(w, h, draw){
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// --- фон: градиентное небо + туманности ---
+const skyTex = canvasTex(16, 256, (g,w,h)=>{
+  const gr = g.createLinearGradient(0,0,0,h);
+  gr.addColorStop(0,'#241543'); gr.addColorStop(.45,'#0d0a24'); gr.addColorStop(1,'#040310');
+  g.fillStyle = gr; g.fillRect(0,0,w,h);
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(1600, 32, 16),
+  new THREE.MeshBasicMaterial({ map:skyTex, side:THREE.BackSide, fog:false, depthWrite:false }));
+scene.add(sky);
+
+const glowTex = canvasTex(128,128,(g)=>{
+  const gr = g.createRadialGradient(64,64,0,64,64,64);
+  gr.addColorStop(0,'rgba(255,255,255,1)'); gr.addColorStop(.35,'rgba(255,255,255,.35)'); gr.addColorStop(1,'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0,0,128,128);
+});
+const starGeo = new THREE.BufferGeometry();
+const starPos = new Float32Array(1500*3);
+for (let i=0;i<1500;i++){
+  const v = new THREE.Vector3().randomDirection().multiplyScalar(900 + Math.random()*400);
+  starPos.set([v.x,v.y,v.z], i*3);
+}
+starGeo.setAttribute('position', new THREE.BufferAttribute(starPos,3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+  map:glowTex, color:0xffffff, size:2.4, sizeAttenuation:false, transparent:true, opacity:.95, fog:false, depthWrite:false }));
+scene.add(stars);
+
+const nebulaColors = ['rgba(120,70,220,', 'rgba(40,140,190,', 'rgba(200,70,160,'];
+for (let i=0;i<7;i++){
+  const col = nebulaColors[i % nebulaColors.length];
+  const t = canvasTex(256,256,(g)=>{
+    const gr = g.createRadialGradient(128,128,10,128,128,128);
+    gr.addColorStop(0, col+'.55)'); gr.addColorStop(.5, col+'.18)'); gr.addColorStop(1, col+'0)');
+    g.fillStyle = gr; g.fillRect(0,0,256,256);
+  });
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map:t, transparent:true, opacity:.5, blending:THREE.AdditiveBlending, depthWrite:false, fog:false }));
+  const d = new THREE.Vector3().randomDirection().multiplyScalar(1100);
+  s.position.copy(d); s.scale.setScalar(420 + Math.random()*380);
+  scene.add(s);
+}
+
+// --- свет ---
+scene.add(new THREE.HemisphereLight(0x5a6db0, 0x241430, 0.55));
+const key = new THREE.DirectionalLight(0x9ab8ff, 0.7); key.position.set(120, 220, 80); scene.add(key);
+const sunLight = new THREE.PointLight(0xffc27a, 2.6, 0, 0); scene.add(sunLight);
+
+// --- Солнце ---
+const SUN_R = 14;
+const sun = new THREE.Mesh(new THREE.SphereGeometry(SUN_R, 64, 32),
+  new THREE.MeshStandardMaterial({ color:0xffb347, emissive:0xff8a1e, emissiveIntensity:2.4, roughness:1, metalness:0 }));
+scene.add(sun);
+const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+  map:canvasTex(256,256,(g)=>{ const gr=g.createRadialGradient(128,128,0,128,128,128);
+    gr.addColorStop(0,'rgba(255,210,120,.95)'); gr.addColorStop(.4,'rgba(255,140,40,.4)'); gr.addColorStop(1,'rgba(255,120,20,0)');
+    g.fillStyle=gr; g.fillRect(0,0,256,256); }),
+  transparent:true, blending:THREE.AdditiveBlending, depthWrite:false, fog:false }));
+sunGlow.scale.setScalar(110); scene.add(sunGlow);
+
+// --- планеты ---
+function stripeTex(cols){
+  return canvasTex(64, 256, (g,w,h)=>{
+    const gr = g.createLinearGradient(0,0,0,h);
+    cols.forEach((c,i)=>gr.addColorStop(i/(cols.length-1), c));
+    g.fillStyle = gr; g.fillRect(0,0,w,h);
+  });
+}
+const PLANETS = [
+  { n:'Меркурий', r:1.6, o:30,  s:0.16,  txt:'Жаркий камень молчит. Первый осколок — твой.' },
+  { n:'Венера',   r:2.6, o:44,  s:0.13,  txt:'Кислотные облака расступаются: осколок Venеры найден.' },
+  { n:'Земля',    r:2.8, o:60,  s:0.11,  moon:true, txt:'Голубая планета хранит память ушедших домов. Осколок Earth.' },
+  { n:'Марс',     r:2.1, o:78,  s:0.09,  txt:'Ржавая пыль кружится в танце. Осколок Марса у тебя.' },
+  { n:'Юпитер',   r:5.4, o:112, s:0.06,  stripes:['#e8d3ae','#c99a63','#e8d3ae','#a97c50','#e8d3ae'], txt:'Гигантский шторм шепчет имена звёзд. Пятый осколок.' },
+  { n:'Сатурн',   r:4.6, o:150, s:0.05,  ring:true, stripes:['#f0e0b8','#d8bd8a','#f0e0b8','#c4a870'], txt:'Кольца звенят, как струны. Шесть из восьми.' },
+  { n:'Уран',     r:3.2, o:186, s:0.04,  txt:'Ледяной исполин дремлет боком. Седьмой осколок.' },
+  { n:'Нептун',   r:3.1, o:216, s:0.033, stripes:['#5f7fe8','#3d55c0','#7a95f0','#3d55c0'], txt:'Последний осколок мерцает в синей бури. Возвращайся к Солнцу!' },
+];
+PLANETS.forEach((p,i)=>{
+  p.a = Math.random()*Math.PI*2;
+  const matOpts = { roughness:.85, metalness:.05 };
+  if (p.stripes) matOpts.map = stripeTex(p.stripes);
+  p.mesh = new THREE.Mesh(new THREE.SphereGeometry(p.r, 48, 24), new THREE.MeshStandardMaterial({ color: p.stripes?0xffffff:[0x9c8e7e,0xd9a24a,0x3f7fbf,0xc4552e][i]||0x8fd5d9, ...matOpts }));
+  if (p.ring){
+    const rg = new THREE.Mesh(new THREE.RingGeometry(p.r*1.5, p.r*2.3, 72),
+      new THREE.MeshStandardMaterial({ color:0xd8c494, roughness:.7, metalness:.1, side:THREE.DoubleSide, transparent:true, opacity:.85 }));
+    rg.rotation.x = Math.PI/2 - .35; p.mesh.add(rg);
+  }
+  if (p.moon){
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(.6, 24, 12), new THREE.MeshStandardMaterial({ color:0xbfbfbf, roughness:.95 }));
+    moon.position.set(p.r+2.2, .8, 0); p.mesh.add(moon);
+  }
+  scene.add(p.mesh);
+});
+
+// --- астероиды (пояс между Марсом и Юпитером) ---
+const rockGeo = new THREE.IcosahedronGeometry(1, 1);
+const rockMat = new THREE.MeshStandardMaterial({ color:0x8a7a6a, roughness:.95, metalness:.05, flatShading:true });
+const asteroids = [];
+for (let i=0;i<46;i++){
+  const m = new THREE.Mesh(rockGeo, rockMat);
+  const sc = .5 + Math.random()*1.1; m.scale.setScalar(sc);
+  scene.add(m);
+  asteroids.push({ m, o:88+Math.random()*14, a:Math.random()*Math.PI*2, s:.05+Math.random()*.08, y:(Math.random()-.5)*8, r:sc*1.25,
+    rx:(Math.random()-.5)*.8, ry:(Math.random()-.5)*.8 });
+}
+
+// --- маяк цели ---
+const beacon = new THREE.Mesh(new THREE.TorusGeometry(1, .05, 8, 64),
+  new THREE.MeshBasicMaterial({ color:0x7dffce, transparent:true, opacity:.9, blending:THREE.AdditiveBlending, fog:false, depthWrite:false }));
+scene.add(beacon);
+
+// --- корабль: стеклянный купол + интерьер (вид изнутри) ---
+const ship = new THREE.Group(); ship.rotation.order = 'YXZ'; scene.add(ship);
+ship.add(camera); camera.position.set(0, .15, 0);
+const dome = new THREE.Mesh(new THREE.SphereGeometry(1.7, 32, 20, 0, Math.PI*2, 0, Math.PI*.6),
+  new THREE.MeshPhysicalMaterial({ color:0xaaddff, metalness:0, roughness:.05, transparent:true, opacity:.13, side:THREE.DoubleSide, depthWrite:false, clearcoat:1 }));
+ship.add(dome);
+const strutMat = new THREE.MeshStandardMaterial({ color:0x3a4556, metalness:.85, roughness:.35 });
+const ribGeo = new THREE.TorusGeometry(1.7, .03, 8, 48, Math.PI*.6);
+for (let i=0;i<4;i++){
+  const rib = new THREE.Mesh(ribGeo, strutMat);
+  rib.rotation.y = i*Math.PI/4; rib.rotation.z = 0; rib.rotation.x = 0;
+  rib.rotation.set(0, i*Math.PI/4, Math.PI/2 - Math.PI*.6/2 + Math.PI*.3); // дуги по меридианам
+  rib.rotation.z = 0;
+  ship.add(rib);
+}
+const rim = new THREE.Mesh(new THREE.TorusGeometry(1.62, .05, 10, 64), strutMat);
+rim.rotation.x = Math.PI/2; rim.position.y = -.53; ship.add(rim);
+const dash = new THREE.Mesh(new THREE.BoxGeometry(2.3, .12, .8), new THREE.MeshStandardMaterial({ color:0x232a36, metalness:.6, roughness:.5 }));
+dash.position.set(0, -.95, -1.05); dash.rotation.x = -.5; ship.add(dash);
+const strip = new THREE.Mesh(new THREE.PlaneGeometry(1.7, .06),
+  new THREE.MeshBasicMaterial({ color:0x37e0ff, fog:false }));
+strip.position.set(0, -.86, -.92); strip.rotation.x = -.5 + Math.PI/2 - .01; strip.position.z = -.98;
+strip.rotation.x = Math.PI/2 - .5; ship.add(strip);
+const stick = new THREE.Mesh(new THREE.CylinderGeometry(.045,.06,.42,12), strutMat);
+stick.position.set(.55, -.78, -.75); stick.rotation.x = .35; ship.add(stick);
+const grip = new THREE.Mesh(new THREE.SphereGeometry(.09, 16, 12), new THREE.MeshStandardMaterial({ color:0x7dffce, emissive:0x2a8f6a, roughness:.4 }));
+grip.position.set(.55, -.57, -.68); ship.add(grip);
+
+// --- звук (WebAudio, только синтез) ---
+let AC = null, engineOsc = null, engineGain = null;
+function initAudio(){
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  try{
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    engineOsc = AC.createOscillator(); engineOsc.type = 'triangle'; engineOsc.frequency.value = 50;
+    const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420;
+    engineGain = AC.createGain(); engineGain.gain.value = 0;
+    engineOsc.connect(f); f.connect(engineGain); engineGain.connect(AC.destination); engineOsc.start();
+  }catch(e){ AC = null; }
+}
+function blip(f0, f1, dur, type='sine', vol=.22){
+  if (!AC) return;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, AC.currentTime);
+  o.frequency.exponentialRampToValueAtTime(Math.max(f1,1), AC.currentTime + dur);
+  g.gain.setValueAtTime(vol, AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(.001, AC.currentTime + dur);
+  o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime + dur);
+}
+const sfxHit    = ()=>blip(170, 40, .32, 'sawtooth', .5);
+const sfxBounce = ()=>blip(220, 90, .16, 'square', .22);
+const sfxBoost  = ()=>blip(140, 420, .35, 'sawtooth', .14);
+function sfxCollect(){ blip(660, 990, .16, 'sine', .3); setTimeout(()=>blip(990, 1470, .24, 'sine', .3), 100); }
+function sfxWin(){ [523,659,784,1047].forEach((f,i)=>setTimeout(()=>blip(f, f*1.02, .3, 'sine', .3), i*160)); }
+
+// --- состояние ---
+const $ = id => document.getElementById(id);
+const el = { mission:$('mission'), time:$('time'), score:$('score'), frags:$('frags'), hull:$('hullbar'),
+  toast:$('toast'), flash:$('flash'), arrow:$('arrow'), start:$('start'), end:$('end'),
+  endtitle:$('endtitle'), endtext:$('endtext'), endstats:$('endstats') };
+let state = 'menu', hull = 100, frags = 0, targetIdx = 0, elapsed = 0, score = 0;
+let yaw = 0, pitch = 0, bank = 0, shake = 0, lastHit = -9, toastTimer = 0;
+const vel = new THREE.Vector3(), fwd = new THREE.Vector3(), upv = new THREE.Vector3(), tmp = new THREE.Vector3();
+const keys = {};
+const joy = { x:0, y:0, id:null };
+let btnUp = false, btnDn = false, btnBoost = false, prevBoost = false;
+
+function showToast(txt, dur=2800){
+  el.toast.textContent = txt; el.toast.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=>el.toast.style.opacity = 0, dur);
+}
+function targetWorld(out){
+  if (targetIdx < 8) return out.copy(PLANETS[targetIdx].mesh.position);
+  return out.set(0,0,0);
+}
+function reset(){
+  hull = 100; frags = 0; targetIdx = 0; elapsed = 0; score = 0;
+  yaw = 0; pitch = 0; bank = 0; shake = 0; lastHit = -9;
+  vel.set(0,0,0); ship.position.set(0, 8, 95); ship.rotation.set(0,0,0);
+  el.end.classList.add('hidden'); state = 'play';
+  showToast('Цель: Меркурий. Лети к зелёному кольцу-маяку!', 3400);
+}
+function endGame(win){
+  state = win ? 'win' : 'over';
+  score = frags*1250 + Math.round(hull)*10 + (win ? Math.max(0, 4000 - Math.floor(elapsed)*8) : 0);
+  el.endtitle.textContent = win ? 'СОЛНЦЕ ВОСКРЕСЛО!' : 'КОРПУС РАЗРУШЕН';
+  el.endtext.textContent = win
+    ? 'Ты собрал все осколки и вернул Солнцу его свет. Галака снова видна из иллюминаторов «Зари».'
+    : 'Корабль «Заря» разбился в Поясе… Солнце всё ещё ждёт свои осколки.';
+  el.endstats.textContent = 'Осколки: ' + frags + '/8 · Корпус: ' + Math.round(hull) + '% · Время: ' + fmt(elapsed) + ' · Очки: ' + score;
+  el.end.classList.remove('hidden');
+  if (win) sfxWin(); else sfxHit();
+}
+function fmt(t){ const m = Math.floor(t/60), s = Math.floor(t%60); return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0'); }
+
+// --- управление ---
+window.addEventListener('keydown', e=>{ keys[e.code] = true; if(e.code==='KeyR' && (state==='over'||state==='win')) reset(); if(e.code==='Enter' && state==='menu') startGame(); });
+window.addEventListener('keyup', e=>{ keys[e.code] = false; });
+window.addEventListener('pointerdown', initAudio, { once:false });
+function startGame(){ initAudio(); el.start.classList.add('hidden'); reset(); }
+$('btnStart').addEventListener('click', startGame);
+$('btnRestart').addEventListener('click', ()=>{ initAudio(); reset(); });
+
+const jz = $('joyzone'), knob = $('knob');
+jz.addEventListener('pointerdown', e=>{ joy.id = e.pointerId; jz.setPointerCapture(e.pointerId); moveJoy(e); });
+jz.addEventListener('pointermove', e=>{ if (joy.id === e.pointerId) moveJoy(e); });
+function endJoy(e){ if (joy.id === e.pointerId){ joy.id = null; joy.x = 0; joy.y = 0; knob.style.transform = 'translate(0,0)'; } }
+jz.addEventListener('pointerup', endJoy); jz.addEventListener('pointercancel', endJoy);
+function moveJoy(e){
+  const r = jz.getBoundingClientRect();
+  let dx = e.clientX - (r.left + r.width/2), dy = e.clientY - (r.top + r.height/2);
+  const len = Math.hypot(dx,dy), max = 44;
+  if (len > max){ dx *= max/len; dy *= max/len; }
+  knob.style.transform = `translate(${dx}px,${dy}px)`;
+  joy.x = dx/max; joy.y = dy/max;
+}
+function bindBtn(id, set){
+  const b = $(id);
+  b.addEventListener('pointerdown', e=>{ e.preventDefault(); set(true); b.style.background = 'rgba(141,243,255,.3)'; });
+  const off = ()=>{ set(false); b.style.background = ''; };
+  b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('pointerleave', off);
+}
+bindBtn('btnUp', v=>btnUp=v); bindBtn('btnDn', v=>btnDn=v); bindBtn('btnBoost', v=>btnBoost=v);
+window.addEventListener('contextmenu', e=>e.preventDefault());
+
+// --- главный цикл ---
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), .05);
+  const t = clock.elapsedTime;
+
+  PLANETS.forEach(p=>{
+    p.a += p.s*dt;
+    p.mesh.position.set(Math.cos(p.a)*p.o, Math.sin(p.a*.7)*p.o*.03, Math.sin(p.a)*p.o);
+    p.mesh.rotation.y += .25*dt;
+  });
+  asteroids.forEach(a=>{
+    a.a += a.s*dt;
+    a.m.position.set(Math.cos(a.a)*a.o, a.y, Math.sin(a.a)*a.o);
+    a.m.rotation.x += a.rx*dt; a.m.rotation.y += a.ry*dt;
+  });
+  sun.rotation.y += .05*dt;
+
+  if (state === 'play'){
+    elapsed += dt;
+    const turn = (keys.KeyA||keys.ArrowLeft?1:0) - (keys.KeyD||keys.ArrowRight?1:0) - joy.x;
+    const thr  = (keys.KeyW||keys.ArrowUp?1:0) - (keys.KeyS||keys.ArrowDown?1:0) + joy.y;
+    const vert = (keys.KeyR?1:0) - (keys.KeyF?1:0) + (btnUp?1:0) - (btnDn?1:0);
+    const boost = !!(keys.Space || btnBoost);
+    if (boost && !prevBoost) sfxBoost();
+    prevBoost = boost;
+
+    yaw -= turn * 1.5 * dt;
+    pitch += vert * 1.1 * dt;
+    pitch = Math.max(-1.15, Math.min(1.15, pitch));
+    bank += ((-turn*.4) - bank) * Math.min(1, dt*6);
+    ship.rotation.set(pitch, yaw, bank);
+
+    fwd.set(0,0,-1).applyQuaternion(ship.quaternion);
+    upv.set(0,1,0).applyQuaternion(ship.quaternion);
+    const acc = boost ? 60 : 26;
+    vel.addScaledVector(fwd, thr*acc*dt).addScaledVector(upv, vert*acc*.7*dt);
+    const maxS = boost ? 58 : 30;
+    if (vel.length() > maxS) vel.setLength(maxS);
+    vel.multiplyScalar(Math.max(0, 1 - .55*dt));
+    ship.position.addScaledVector(vel, dt);
+
+    // центростремительный забор у границы
+    const dCenter = ship.position.length();
+    if (dCenter > 430){
+      tmp.copy(ship.position).normalize();
+      vel.addScaledVector(tmp, -30*dt);
+      if (Math.random() < .02) showToast('Гравитационный забор — вернись к Солнцу!', 1500);
+    }
+
+    // столкновение с Солнцем
+    if (dCenter < SUN_R + 3.5 && t - lastHit > 1){
+      lastHit = t; hull -= 15; shake = .6; sfxHit();
+      el.flash.style.opacity = .9; setTimeout(()=>el.flash.style.opacity = 0, 220);
+      tmp.copy(ship.position).normalize();
+      ship.position.copy(tmp).multiplyScalar(SUN_R + 4);
+      const vn = vel.dot(tmp); if (vn < 0) vel.addScaledVector(tmp, -vn*1.7);
+      showToast('Термощиты перегреты! Держись дальше от Солнца.', 2200);
+    }
+    // планеты: мягкий отскок
+    for (let i=0;i<8;i++){
+      const p = PLANETS[i];
+      tmp.copy(ship.position).sub(p.mesh.position);
+      const d = tmp.length(), min = p.r + 1.8;
+      if (d < min){
+        tmp.normalize(); ship.position.copy(p.mesh.position).addScaledVector(tmp, min);
+        const vn = vel.dot(tmp); if (vn < 0) vel.addScaledVector(tmp, -vn*1.6);
+        shake = Math.max(shake, .25); sfxBounce();
+      }
+      // сбор осколка
+      if (i === targetIdx && d < p.r + 9){
+        frags++; sfxCollect(); showToast(p.txt, 3200);
+        targetIdx++;
+        if (targetIdx === 8) showToast('Все осколки собраны! Вернись к Солнцу и зажги его!', 3600);
+      }
+    }
+    // астероиды
+    if (t - lastHit > 1){
+      for (const a of asteroids){
+        if (ship.position.distanceTo(a.m.position) < a.r + 1.4){
+          lastHit = t; hull -= 16; shake = .8; sfxHit();
+          el.flash.style.opacity = .95; setTimeout(()=>el.flash.style.opacity = 0, 240);
+          tmp.copy(ship.position).sub(a.m.position).normalize();
+          ship.position.addScaledVector(tmp, 1.5);
+          vel.addScaledVector(tmp, 12);
+          showToast('Столкновение с астероидом! Корпус -16%', 1800);
+          break;
+        }
+      }
+    }
+    // победа
+    if (targetIdx === 8 && dCenter < 27) endGame(true);
+    if (hull <= 0){ hull = 0; endGame(false); }
+
+    // звук двигателя
+    if (engineGain){
+      const sp = vel.length();
+      engineGain.gain.setTargetAtTime(.025 + Math.abs(thr)*.03 + (boost?.04:0), AC.currentTime, .1);
+      engineOsc.frequency.setTargetAtTime(45 + sp*1.4, AC.currentTime, .1);
+    }
+    shake = Math.max(0, shake - dt*1.4);
+  }
+
+  // маяк цели
+  if (state === 'play'){
+    if (targetIdx < 8){
+      const p = PLANETS[targetIdx];
+      beacon.visible = true;
+      beacon.position.copy(p.mesh.position);
+      beacon.scale.setScalar(p.r*2.1 * (1 + .08*Math.sin(t*3)));
+      beacon.lookAt(camera.getWorldPosition(tmp));
+    } else {
+      beacon.visible = true; beacon.position.set(0,0,0);
+      beacon.scale.setScalar(SUN_R + 6 + Math.sin(t*3));
+      beacon.lookAt(camera.getWorldPosition(tmp));
+    }
+    // стрелка-указатель
+    targetWorld(tmp);
+    const dist = ship.position.distanceTo(tmp);
+    const proj = tmp.clone().project(camera);
+    if (dist > 70){
+      let ang = Math.atan2(-proj.y, proj.x);
+      if (proj.z > 1) ang += Math.PI;
+      el.arrow.classList.remove('hidden');
+      el.arrow.style.transform = `rotate(${ang}rad) translateX(120px) rotate(90deg)`;
+    } else el.arrow.classList.add('hidden');
+    // HUD
+    const name = targetIdx < 8 ? PLANETS[targetIdx].n : 'Солнце';
+    el.mission.textContent = 'Цель: ' + name + ' — ' + Math.round(dist) + ' ед.';
+    el.time.textContent = fmt(elapsed);
+    el.frags.textContent = frags + '/8';
+    el.score.textContent = frags*1250 + Math.round(hull)*10;
+    el.hull.style.width = hull + '%';
+    el.hull.style.background = hull > 40 ? 'linear-gradient(90deg,#37e08e,#8df3ff)' : 'linear-gradient(90deg,#ff5555,#ffaa33)';
+  }
+
+  camera.position.set((Math.random()-.5)*shake*.3, .15 + (Math.random()-.5)*shake*.3, 0);
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
